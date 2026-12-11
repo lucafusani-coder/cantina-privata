@@ -351,6 +351,14 @@
     <div class="pub-status" id="rmodStatus"></div>
     <div id="reactionList"></div>
 
+    <div class="mod-sep"></div>
+    <div class="mod-head">
+      <span>Qualità foto — rigenera miniature HD</span>
+      <button class="mini" id="regenBtn" onclick="regenThumbs()">Rigenera</button>
+    </div>
+    <div class="pub-status" id="regenStatus"></div>
+    <div class="mini-hint">Ricrea a risoluzione più alta le miniature delle schede online, partendo dalle foto già pubblicate. Da fare una volta sola dopo l'aggiornamento.</div>
+
     <div class="mini-hint" style="margin-top:14px">Nome e credenziali restano salvati solo su questo dispositivo.</div>
   </div>
 </div>
@@ -711,6 +719,36 @@ async function approvePending(id){
     toast('Proposta approvata');
   }catch(e){ toast('Operazione non riuscita'); }
 }
+async function regenThumbs(){
+  const url=document.getElementById('p-url').value.trim().replace(/\/+$/,''); const key=document.getElementById('p-key').value.trim();
+  const st=document.getElementById('regenStatus'); const btn=document.getElementById('regenBtn');
+  if(url.indexOf('http')!==0 || key.length<20){ st.className='pub-status err'; st.textContent='Inserisci prima URL e chiave qui sopra.'; return; }
+  if(!confirm('Rigenero le miniature ad alta risoluzione per tutte le foto online. Può richiedere qualche minuto e consuma dati: meglio sotto Wi-Fi. Procedo?')) return;
+  const H=Object.assign({},pubHeaders(key),{'Content-Type':'application/json',Prefer:'return=minimal'});
+  btn.disabled=true; st.className='pub-status'; st.textContent='Carico elenco…';
+  try{
+    const r=await fetch(url+'/rest/v1/degustazioni?select=id&foto=not.is.null&order=tasted_at.desc.nullslast',{headers:pubHeaders(key)});
+    if(!r.ok) throw new Error('GET '+r.status);
+    const ids=(await r.json()).map(x=>x.id);
+    if(!ids.length){ st.textContent='Nessuna foto da rigenerare.'; btn.disabled=false; return; }
+    let done=0, changed=0, fail=0;
+    for(const id of ids){
+      st.textContent='Rigenero… '+(done+1)+'/'+ids.length+(changed?(' ('+changed+' ok)'):'');
+      try{
+        const fr=await fetch(url+'/rest/v1/degustazioni?id=eq.'+encodeURIComponent(id)+'&select=foto',{headers:pubHeaders(key)});
+        if(fr.ok){ const row=(await fr.json())[0];
+          if(row && row.foto){ const t=await makeThumb(row.foto);
+            if(t){ const pr=await fetch(url+'/rest/v1/degustazioni?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:H,body:JSON.stringify({foto_thumb:t})});
+              if(pr.ok) changed++; else fail++; } } }
+        else fail++;
+      }catch(e){ fail++; }
+      done++;
+    }
+    st.className='pub-status ok'; st.textContent='Fatto: '+changed+' miniature aggiornate'+(fail?(' · '+fail+' non riuscite'):'')+'.';
+    toast('Miniature rigenerate');
+  }catch(e){ st.className='pub-status err'; st.textContent='Errore ('+e.message+').'; }
+  btn.disabled=false;
+}
 async function rejectPending(id){
   if(!confirm('Eliminare definitivamente questa proposta?')) return;
   const url=document.getElementById('p-url').value.trim().replace(/\/+$/,''); const key=document.getElementById('p-key').value.trim();
@@ -793,7 +831,7 @@ async function loadReactions(){
     list.innerHTML=html;
   }catch(e){ rs.className='pub-status err'; rs.textContent='Errore ('+e.message+'). Se dice 404, la tabella reazioni non è ancora stata creata.'; }
 }
-function compressImage(file,maxDim=760,quality=0.72){
+function compressImage(file,maxDim=1280,quality=0.82){
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onload=e=>{ const img=new Image();
@@ -805,7 +843,7 @@ function compressImage(file,maxDim=760,quality=0.72){
     reader.onerror=reject; reader.readAsDataURL(file);
   });
 }
-function makeThumb(dataUrl,maxDim=400,quality=0.72){
+function makeThumb(dataUrl,maxDim=800,quality=0.84){
   return new Promise((resolve)=>{
     const img=new Image();
     img.onload=()=>{ let w=img.width,h=img.height;
