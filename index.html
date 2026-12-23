@@ -562,7 +562,10 @@ function renderSyncControls(){
     el.innerHTML='<div class="sync-on">✓ Sincronizzazione attiva su questo dispositivo.</div>'+
       '<div class="modal-actions" style="margin-top:6px">'+
       '<button class="btn ghost" onclick="syncOff()">Disattiva</button>'+
-      '<button class="btn primary" onclick="syncNow()">Sincronizza ora</button></div>';
+      '<button class="btn primary" onclick="syncNow()">Sincronizza ora</button></div>'+
+      '<div class="modal-actions" style="margin-top:8px">'+
+      '<button class="btn ghost" onclick="repairPhotos()">Ripara foto tra dispositivi</button></div>'+
+      '<div class="mini-hint">Se su un dispositivo le foto non si vedono: premi qui sul telefono (le carica), poi sugli altri dispositivi (le scarica).</div>';
   } else {
     el.innerHTML='<div class="modal-actions" style="flex-wrap:wrap;gap:8px">'+
       '<button class="btn primary" onclick="syncEnablePush()">Attiva e carica (questo è il dispositivo con i dati)</button>'+
@@ -607,6 +610,34 @@ async function syncNow(){
   const ok=await pullCantina();
   if(ok){ render(); fetchMissingPhotos(); }
   ss.className='pub-status ok'; ss.textContent='Sincronizzato ✓';
+}
+async function repairPhotos(){
+  const ss=document.getElementById('syncStatus');
+  if(!syncCfg.on||!syncCfg.owner){ ss.className='pub-status err'; ss.textContent='Attiva prima la sincronizzazione.'; return; }
+  const c=await syncCreds(); if(!c){ ss.className='pub-status err'; ss.textContent='Credenziali Supabase mancanti.'; return; }
+  const withImg=state.wines.filter(w=>w.hasImg);
+  if(!withImg.length){ ss.className='pub-status'; ss.textContent='Nessuna foto da riparare.'; return; }
+  if(!confirm('Allineo le foto tra i dispositivi: carico quelle presenti qui e scarico quelle mancanti. Può consumare dati: meglio sotto Wi-Fi. Procedo?')) return;
+  const hi=Object.assign({},c.H,{'Content-Type':'application/json',Prefer:'return=minimal, resolution=merge-duplicates'});
+  let up=0,down=0,fail=0,done=0;
+  for(const w of withImg){
+    done++; ss.className='pub-status'; ss.textContent='Allineo foto… '+done+'/'+withImg.length+(up?(' ('+up+'↑ '+down+'↓)'):'');
+    let local=null; try{ const r=await SP.get('img:'+w.id); local=r?r.value:null; }catch(e){}
+    if(local){
+      state.imgCache[w.id]=local;
+      try{ const row=wineRowBase(w); row.owner=syncCfg.owner; row.foto=local;
+        const pr=await fetch(c.url+'/rest/v1/cantina',{method:'POST',headers:hi,body:JSON.stringify([row])});
+        if(pr.ok) up++; else fail++;
+      }catch(e){ fail++; }
+    } else {
+      try{ const rr=await fetch(c.url+'/rest/v1/cantina?owner=eq.'+encodeURIComponent(syncCfg.owner)+'&id=eq.'+encodeURIComponent(w.id)+'&select=foto',{headers:c.H});
+        if(rr.ok){ const a=await rr.json(); const foto=(a&&a[0])?a[0].foto:null; if(foto){ try{ await SP.set('img:'+w.id,foto); }catch(e){} state.imgCache[w.id]=foto; down++; } }
+      }catch(e){}
+    }
+  }
+  render();
+  ss.className='pub-status ok'; ss.textContent='Foto allineate: '+up+' caricate, '+down+' scaricate'+(fail?(' · '+fail+' non riuscite'):'')+'.';
+  toast('Foto allineate');
 }
 async function syncOff(){
   if(!confirm('Disattivo la sincronizzazione su questo dispositivo? I dati restano sul cloud e su questo dispositivo, ma smettono di aggiornarsi a vicenda.')) return;
